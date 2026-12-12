@@ -1,0 +1,270 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage{cite}
+\usepackage{xcolor}
+
+\begin{document}
+
+\title{Interpretable Seven-Class Skin Lesion Classification Using ImageNet-Pretrained ResNet50 and SHAP: A Reproducible Evaluation of Prediction Performance and Explanation Reliability}
+
+\author{
+\IEEEauthorblockN{Shreshta}
+\IEEEauthorblockA{
+Department of Computer Science and Engineering\\
+Chandigarh University\\
+Punjab, India
+}
+}
+
+\maketitle
+
+\begin{abstract}
+Automated classification of dermoscopic skin lesions can support image-based clinical research, but predictive accuracy alone does not establish whether a model's explanations are reliable. This work presents a reproducible seven-class skin lesion classification pipeline based on an ImageNet-pretrained ResNet50 and post-hoc SHAP explanations using the HAM10000 dataset. Images are partitioned at the lesion level to reduce leakage from multiple images of the same lesion. The classifier uses a two-phase transfer-learning procedure, inverse-frequency class weighting, and a seven-class softmax head. On the saved internal test predictions, the model achieved 71.97\% accuracy, 80.75\% weighted precision, 71.97\% weighted recall, and 74.55\% weighted F1-score. Melanoma recall was 68.28\%, while melanocytic nevi achieved an F1-score of 83.42\%. Explanation analysis used SHAP GradientExplainer with a maximum of 150 representative test images and a background set of 50 images. Mean attribution similarity after an 8-degree rotation and 1.1 brightness transformation was 0.6300 across 28 prediction-preserving pairs. The mean fraction of attribution concentrated in the top 10\% of pixels was 0.3988 across 140 analyzed images. Optional lesion-mask overlap was implemented but no segmentation-mask results were available in the supplied project outputs. These results demonstrate that classification performance and explanation behavior should be reported as related but distinct properties of an interpretable medical image pipeline.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Skin lesion classification, ResNet50, SHAP, explainable artificial intelligence, dermoscopy, HAM10000, explanation stability, attribution concentration.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Skin lesion classification from dermoscopic images is an important application of computer vision. Dermoscopy exposes lesion morphology, pigmentation, and vascular structures, but the visual diversity of lesions makes interpretation difficult and requires specialized expertise.
+
+Deep convolutional neural networks can learn useful representations directly from images. Nevertheless, a class prediction does not explain which image regions contributed to that prediction. Post-hoc explainability methods such as SHAP provide attribution values that can be arranged spatially as an importance map. Such maps can assist model inspection, but visual plausibility alone does not demonstrate reliability.
+
+This study documents an implemented end-to-end pipeline for seven-class HAM10000 classification with an ImageNet-pretrained ResNet50. The study evaluates both prediction performance and two implemented explanation properties: stability under a controlled image perturbation and concentration of attribution in the most important pixels. An optional lesion-mask intersection-over-union assessment is also supported when external masks are supplied.
+
+The contributions are:
+\begin{enumerate}
+    \item A leakage-aware, lesion-level seven-class HAM10000 classification pipeline.
+    \item A two-phase ResNet50 transfer-learning model with class-imbalance correction.
+    \item SHAP GradientExplainer maps generated for representative correct and incorrect predictions.
+    \item Quantitative robustness and confidence-stratified attribution-concentration analyses.
+    \item A reproducible account of the available outputs and their methodological limitations.
+\end{enumerate}
+
+\section{Related Work}
+HAM10000 is a multi-source collection of 10,015 dermoscopic images covering seven diagnostic categories \cite{ham10000}. Transfer learning with convolutional networks is widely used when medical image datasets are smaller or imbalanced than large natural-image corpora. ResNet introduced residual learning to facilitate the optimization of deep networks \cite{resnet}.
+
+SHAP is a feature-attribution framework based on Shapley-value ideas and provides additive explanations for model outputs \cite{shap}. Other explanation approaches include LIME \cite{lime}, Integrated Gradients \cite{ig}, and gradient-based localization methods such as Grad-CAM \cite{gradcam}. Explanation evaluation should consider whether attributions are stable and concentrated in regions that influence the model rather than relying only on qualitative images \cite{xai,guidotti}.
+
+\section{Materials and Methods}
+\subsection{Dataset}
+The pipeline uses HAM10000 metadata and images from seven classes: actinic keratoses and intraepithelial carcinoma (\textit{akiec}), basal cell carcinoma (\textit{bcc}), benign keratosis-like lesions (\textit{bkl}), dermatofibroma (\textit{df}), melanoma (\textit{mel}), melanocytic nevi (\textit{nv}), and vascular lesions (\textit{vasc}). After removal of missing labels or image identifiers, duplicate image identifiers, unsupported labels, and records without matching image files, the supplied dataset contained 10,015 valid records.
+
+\begin{table}[t]
+\centering
+\caption{HAM10000 class distribution used by the pipeline.}
+\label{tab:dataset}
+\begin{tabular}{lc}
+\toprule
+\textbf{Class} & \textbf{Images}\\
+\midrule
+akiec & 327\\
+bcc & 514\\
+bkl & 1,099\\
+df & 115\\
+mel & 1,113\\
+nv & 6,705\\
+vasc & 142\\
+\midrule
+\textbf{Total} & \textbf{10,015}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Lesion-Level Partitioning}
+The metadata field \texttt{lesion\_id} was used to prevent images associated with the same lesion from being distributed across multiple partitions. The split uses \texttt{train\_test\_split} with random state 42. The first split assigns 70\% of unique lesions to training and 30\% to a temporary set; the temporary set is divided equally into validation and test lesions. The resulting image counts are 6,987 training images, 1,512 validation images, and 1,516 test images. The implementation is seeded but does not pass a class-stratification argument.
+
+\begin{table}[t]
+\centering
+\caption{Image counts in the lesion-level partitions.}
+\label{tab:split}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Class} & \textbf{Train} & \textbf{Validation} & \textbf{Test}\\
+\midrule
+akiec & 235 & 41 & 51\\
+bcc & 355 & 82 & 77\\
+bkl & 734 & 180 & 185\\
+df & 75 & 17 & 23\\
+mel & 775 & 193 & 145\\
+nv & 4,728 & 958 & 1,019\\
+vasc & 85 & 41 & 16\\
+\midrule
+\textbf{Total} & \textbf{6,987} & \textbf{1,512} & \textbf{1,516}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Preprocessing and Augmentation}
+All images are resized to $224\times224$ pixels and normalized with the ResNet50-specific \texttt{preprocess\_input} transformation. During training, the pipeline applies rotations up to 20 degrees, horizontal and vertical flips, width and height shifts up to 10\%, and zoom up to 15\%. Validation and test images receive preprocessing only.
+
+\subsection{ResNet50 Classifier}
+The classifier uses an ImageNet-pretrained ResNet50 backbone with the original ImageNet head removed. The backbone is followed by global average pooling, a 256-unit ReLU dense layer, dropout with probability 0.5, and a seven-unit softmax output layer:
+\begin{equation}
+\mathbf{p}(x)=\operatorname{softmax}(W_2\,\operatorname{Dropout}(\operatorname{ReLU}(W_1\,\operatorname{GAP}(f_{\theta}(x))))+b_2).
+\end{equation}
+The predicted diagnosis is $\hat{y}=\arg\max_k p_k(x)$.
+
+\subsection{Training Procedure}
+Training consists of two phases. In phase one, the ResNet50 backbone is frozen and the new classification head is trained for up to 15 epochs using Adam with learning rate $10^{-3}$. In phase two, only the final 30 backbone layers are unfrozen and fine-tuned for up to 20 epochs using Adam with learning rate $10^{-5}$. Both phases use categorical cross-entropy and inverse-frequency class weights computed with \texttt{compute\_class\_weight}.
+
+Early stopping monitors validation loss with patience six and restores the best weights. Model checkpointing also monitors validation loss. The learning rate is reduced by a factor of 0.5 after three stagnant validation-loss epochs, with a minimum learning rate of $10^{-7}$. The best checkpoint is saved as \texttt{best\_resnet50\_ham10000.h5}.
+
+\subsection{Classification Metrics}
+For class $k$, precision, recall, and F1-score are defined as:
+\begin{equation}
+P_k=\frac{TP_k}{TP_k+FP_k},\qquad
+R_k=\frac{TP_k}{TP_k+FN_k},
+\end{equation}
+\begin{equation}
+F1_k=\frac{2P_kR_k}{P_k+R_k}.
+\end{equation}
+The training script reports accuracy, weighted precision, weighted recall, weighted F1-score, weighted one-vs-rest ROC-AUC, a classification report, and a confusion matrix. The supplied per-image prediction artifact stores labels, confidence, and correctness, but does not store the complete class-probability vector. Consequently, ROC-AUC is not reproduced in the results tables below.
+
+\section{SHAP Explanation Framework}
+The explainability stage loads the saved model without retraining and constructs a \texttt{shap.GradientExplainer}. Up to 50 randomly sampled test images form the background set. Up to 150 representative images are selected across predicted classes and correct or incorrect outcomes.
+
+For a selected image, the explanation is generated for the predicted class. If $\phi_{x,y,c}$ denotes the SHAP value at pixel $(x,y)$ and color channel $c$, the two-dimensional importance map is:
+\begin{equation}
+I(x,y)=\sum_{c\in\{R,G,B\}}|\phi_{x,y,c}|.
+\end{equation}
+A global map is obtained by averaging local maps:
+\begin{equation}
+G(x,y)=\frac{1}{N}\sum_{i=1}^{N}I_i(x,y),
+\end{equation}
+and is saved as \texttt{global\_shap\_map.npy}.
+
+\subsection{Explanation Robustness}
+For a maximum of 30 representative images, the pipeline applies an 8-degree rotation with reflected borders followed by a brightness multiplier of 1.1. Samples for which the predicted class changes are excluded. The flattened original and transformed importance maps are compared using cosine similarity:
+\begin{equation}
+S(a,b)=1-\frac{a\cdot b}{\lVert a\rVert_2\lVert b\rVert_2}.
+\end{equation}
+The resulting per-image values are saved in \texttt{robustness\_results.csv}.
+
+\subsection{Confidence-Stratified Attribution Concentration}
+Attribution concentration measures the fraction of total SHAP importance contained in the top 10\% of pixels. For a flattened importance vector $I$:
+\begin{equation}
+C(I)=\frac{\sum_{p\in\operatorname{Top10\%}(I)}I_p}{\sum_p I_p}.
+\end{equation}
+Each image is assigned to one of four groups using confidence threshold 0.7 and prediction correctness: \textit{high\_conf\_correct}, \textit{high\_conf\_incorrect}, \textit{low\_conf\_correct}, or \textit{low\_conf\_incorrect}. Values are saved in \texttt{confidence\_reliability\_results.csv}.
+
+\subsection{Optional Lesion-Mask Overlap}
+When an external segmentation mask is available, the SHAP map is thresholded at its 80th percentile and compared with the mask using:
+\begin{equation}
+\operatorname{IoU}(A,M)=\frac{|A\cap M|}{|A\cup M|}.
+\end{equation}
+No segmentation-mask directory or clinical IoU output was present in the supplied project state, so this analysis is reported as unavailable rather than assigned a numerical value.
+
+\section{Experimental Results}
+\subsection{Classification Performance}
+The results below were computed from the saved \texttt{test\_predictions.csv} artifact containing 1,516 test records.
+
+\begin{table}[t]
+\centering
+\caption{Overall test-set classification performance.}
+\label{tab:overall}
+\begin{tabular}{lc}
+\toprule
+\textbf{Metric} & \textbf{Value}\\
+\midrule
+Accuracy & 0.7197\\
+Weighted precision & 0.8075\\
+Weighted recall & 0.7197\\
+Weighted F1-score & 0.7455\\
+ROC-AUC & Not recoverable from saved CSV\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Per-class test-set performance.}
+\label{tab:perclass}
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{Class} & \textbf{Prec.} & \textbf{Recall} & \textbf{F1} & \textbf{Support}\\
+\midrule
+akiec & 0.5208 & 0.4902 & 0.5051 & 51\\
+bcc & 0.6486 & 0.6234 & 0.6358 & 77\\
+bkl & 0.5675 & 0.7730 & 0.6545 & 185\\
+df & 0.4643 & 0.5652 & 0.5098 & 23\\
+mel & 0.3214 & 0.6828 & 0.4371 & 145\\
+nv & 0.9592 & 0.7380 & 0.8342 & 1,019\\
+vasc & 0.5000 & 0.6875 & 0.5789 & 16\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The majority class, melanocytic nevi, obtained the highest F1-score. Melanoma precision and F1-score were lower than those of the majority class, despite recall of 68.28\%. These results illustrate why classwise and weighted measures are necessary for the strongly imbalanced dataset.
+
+\subsection{Explanation Results}
+The saved robustness artifact contains 28 prediction-preserving original-transformed pairs. Mean SHAP similarity was 0.6300 with standard deviation 0.0408. Twelve records were excluded because the transformed prediction changed or because a valid similarity record was not produced by the pipeline.
+
+The saved confidence-reliability artifact contains 140 records. Mean top-10\% attribution concentration was 0.3988 with standard deviation 0.0600. Group-wise summaries are shown in Table~\ref{tab:reliability}.
+
+\begin{table}[t]
+\centering
+\caption{Confidence-stratified SHAP attribution concentration.}
+\label{tab:reliability}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Group} & \textbf{N} & \textbf{Mean} & \textbf{SD}\\
+\midrule
+high\_conf\_correct & 58 & 0.3919 & 0.0607\\
+high\_conf\_incorrect & 32 & 0.4126 & 0.0607\\
+low\_conf\_correct & 12 & 0.3850 & 0.0284\\
+low\_conf\_incorrect & 38 & 0.4018 & 0.0647\\
+\midrule
+All records & 140 & 0.3988 & 0.0600\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The concentration values are descriptive. They do not establish that the most attributed pixels are clinically meaningful, and the available artifact does not support a causal faithfulness claim.
+
+\section{Discussion}
+The ResNet50 pipeline achieved moderate overall accuracy and a higher weighted precision than recall on the internal test partition. The strong performance of the majority nevus class contributes substantially to aggregate metrics. The lower melanoma F1-score indicates that aggregate performance should not be interpreted as uniform performance across diagnoses.
+
+The SHAP analysis provides two complementary diagnostic views. Robustness similarity of 0.6300 indicates partial consistency under the specific rotation and brightness transformation implemented by the pipeline. Attribution concentration near 0.40 means that, on average, approximately 40\% of the absolute attribution mass was located in the top 10\% of pixels. Neither number is a universal quality threshold: both depend on the model, baseline, perturbation, image preprocessing, SHAP approximation, and subset selection.
+
+The confidence-stratified results show only modest differences between the four groups. Because the analyzed subset is selected from representative predictions and the group sizes are unequal, these summaries should be treated as exploratory. An external segmentation-mask analysis would provide an additional spatial comparison, but no masks were available in the supplied project outputs.
+
+\section{Limitations}
+This work has several limitations. First, evaluation uses only HAM10000 and an internal lesion-level test partition; external clinical generalization is not established. Second, the seeded split is lesion-level but not class-stratified. Third, the saved prediction CSV contains only the predicted-class confidence, preventing independent reconstruction of multiclass ROC-AUC. Fourth, the robustness analysis uses one fixed perturbation family and a small maximum sample size. Fifth, SHAP GradientExplainer values are approximate post-hoc attributions and should not be interpreted as causal evidence. Sixth, mask-based clinical relevance was not measurable without external segmentation masks. Finally, TensorFlow-level random seeds are not fully fixed, so retraining may vary across environments.
+
+\section{Conclusion}
+This paper documented a seven-class HAM10000 skin lesion classification pipeline using ImageNet-pretrained ResNet50 and SHAP. The saved model outputs achieved 71.97\% accuracy and 74.55\% weighted F1-score on the internal test predictions. Explanation analysis produced a mean robustness similarity of 0.6300 and a mean top-10\% attribution concentration of 0.3988. These measurements characterize model behavior under the implemented tests but do not substitute for external validation or clinical assessment. Future work should preserve complete probability vectors, add calibrated confidence analysis, evaluate independent datasets, include segmentation masks, and test explanation faithfulness with controlled deletion and insertion experiments.
+
+\begin{thebibliography}{00}
+\bibitem{ham10000}
+P. Tschandl, C. Rosendahl, and H. Kittler, ``The HAM10000 dataset, a large collection of multi-source dermatoscopic images of common pigmented skin lesions,'' \textit{Scientific Data}, vol. 5, Art. no. 180161, 2018.
+
+\bibitem{shap}
+S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \textit{Advances in Neural Information Processing Systems}, vol. 30, 2017.
+
+\bibitem{resnet}
+K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \textit{Proc. IEEE Conf. Computer Vision and Pattern Recognition}, 2016, pp. 770--778.
+
+\bibitem{gradcam}
+R. R. Selvaraju \textit{et al.}, ``Grad-CAM: Visual explanations from deep networks via gradient-based localization,'' in \textit{Proc. IEEE Int. Conf. Computer Vision}, 2017, pp. 618--626.
+
+\bibitem{lime}
+M. T. Ribeiro, S. Singh, and C. Guestrin, ``Why should I trust you?: Explaining the predictions of any classifier,'' in \textit{Proc. ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2016, pp. 1135--1144.
+
+\bibitem{ig}
+M. Sundararajan, A. Taly, and Q. Yan, ``Axiomatic attribution for deep networks,'' in \textit{Proc. 34th Int. Conf. Machine Learning}, 2017, pp. 3319--3328.
+
+\bibitem{xai}
+A. B. Arrieta \textit{et al.}, ``Explainable artificial intelligence (XAI): Concepts, taxonomies, opportunities and challenges toward responsible AI,'' \textit{Information Fusion}, vol. 58, pp. 82--115, 2020.
+
+\bibitem{guidotti}
+R. Guidotti \textit{et al.}, ``A survey of methods for explaining black box models,'' \textit{ACM Computing Surveys}, vol. 51, no. 5, pp. 1--42, 2018.
+\end{thebibliography}
+
+\end{document}
